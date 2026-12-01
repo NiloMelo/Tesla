@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { InstallButton } from "@/components/install-button";
 import { LayoutDashboard, PenSquare, CalendarDays, History, Link2, Zap } from "lucide-react";
 
 const ITEMS = [
@@ -29,7 +30,9 @@ export function Nav() {
             </Link>
           ))}
         </nav>
+        <div className="mt-auto"><InstallButton /></div>
       </aside>
+      <InstallButton mobile />
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-10 flex bg-ink text-white pb-[env(safe-area-inset-bottom)]">
         {ITEMS.map(({ href, label, Icon }) => (
           <Link key={href} href={href} aria-current={active(href) ? "page" : undefined}
