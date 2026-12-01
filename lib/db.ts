@@ -5,8 +5,8 @@ import type { PlatformId } from "./platforms";
 
 export interface Account { id?: number; platform: PlatformId; externalId: string; displayName: string; accessTokenEnc: string; refreshTokenEnc?: string; expiresAt?: number; scopes: string; status: "connected" | "expired" | "error"; }
 export interface Post { id?: number; status: "draft" | "scheduled" | "published" | "failed"; scheduledAt?: number; createdAt: number; }
-export interface PostTarget { id?: number; postId: number; platform: PlatformId; format?: string; title?: string; caption: string; hashtags: string; status: string; error?: string; externalUrl?: string; publishedAt?: number; }
-export interface Media { id?: number; postId: number; kind: "image" | "video"; blob: Blob; width?: number; height?: number; }
+export interface PostTarget { id?: number; postId: number; platform: PlatformId; format?: string; title?: string; audience?: "all" | "close_friends"; caption: string; hashtags: string; status: string; crops?: { zoom: number; x: number; y: number }[]; error?: string; externalUrl?: string; publishedAt?: number; }
+export interface Media { id?: number; postId: number; platform?: PlatformId; kind: "image" | "video"; blob: Blob; width?: number; height?: number; }
 
 class TeslaDB extends Dexie {
   accounts!: Table<Account, number>; posts!: Table<Post, number>; targets!: Table<PostTarget, number>; media!: Table<Media, number>;

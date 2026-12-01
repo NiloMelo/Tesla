@@ -4,6 +4,7 @@ import { ImagePlus, Save, X } from "lucide-react";
 import { PLATFORMS, type PlatformId } from "@/lib/platforms";
 import { LIMITS, adapt, buildText, parseTags, type Variant } from "@/lib/adapt";
 import { db } from "@/lib/db";
+import { CropView, FORMATS, DEFAULT_POS, cropImage, type Pos } from "@/components/crop-editor";
 
 type Item = { id: string; file: File; url: string; kind: "image" | "video"; w: number; h: number };
 const FRAME: Record<PlatformId, string> = { instagram: "aspect-[4/5]", tiktok: "aspect-[9/16]", youtube: "aspect-video" };
@@ -20,15 +21,9 @@ function readMeta(file: File): Promise<Item> {
 }
 
 function warnings(p: PlatformId, items: Item[]): string[] {
-  const w: string[] = [];
   if (!items.length) return ["Adicione ao menos uma mídia."];
-  const hasVideo = items.some((i) => i.kind === "video");
-  const first = items[0]; const r = first.h ? first.w / first.h : 1;
-  if (p !== "instagram" && !hasVideo) w.push("Esta rede exige vídeo nesta versão.");
-  if (p === "tiktok" && hasVideo && r > 0.7) w.push("Vídeo não está na vertical 9:16. Recorte automático virá na próxima etapa.");
-  if (p === "instagram" && first.kind === "image" && (r < 0.8 || r > 1.91)) w.push("Proporção fora de 4:5 a 1,91:1 do Feed. Recorte automático virá na próxima etapa.");
-  if (p === "youtube" && hasVideo && r < 1) w.push("Vídeo vertical: o YouTube pode tratá-lo como Short.");
-  return w;
+  if (p !== "instagram" && !items.some((i) => i.kind === "video")) return ["Esta rede exige vídeo nesta versão."];
+  return [];
 }
 
 export default function Criar() {
@@ -38,6 +33,10 @@ export default function Criar() {
   const [custom, setCustom] = useState<Partial<Record<PlatformId, Variant>>>({});
   const [tab, setTab] = useState<PlatformId>("instagram");
   const [msg, setMsg] = useState("");
+  const [fmt, setFmt] = useState<Record<PlatformId, string>>({ instagram: "feed", tiktok: "vertical", youtube: "wide" });
+  const [pos, setPos] = useState<Record<string, Pos>>({});
+  const [curId, setCurId] = useState("");
+  const [aud, setAud] = useState<"all" | "close_friends">("all");
 
   const view = (p: PlatformId): Variant => custom[p] ?? adapt(p, base);
   const edit = (p: PlatformId, patch: Partial<Variant>) => setCustom((c) => ({ ...c, [p]: { ...view(p), ...patch } }));
@@ -56,12 +55,21 @@ export default function Criar() {
   async function saveDraft() {
     try {
       const postId = (await db.posts.add({ status: "draft", createdAt: Date.now() })) as number;
-      for (const p of sel) { const v = view(p); await db.targets.add({ postId, platform: p, title: v.title, caption: buildText(v), hashtags: parseTags(v.tagsRaw).join(" "), status: "draft" }); }
+      const keyOf = (p: PlatformId, fid: string, id: string) => pos[`${p}:${fid}:${id}`] ?? DEFAULT_POS;
+      for (const p of sel) {
+        const v = view(p); const f = FORMATS[p].find((x) => x.id === fmt[p]) ?? FORMATS[p][0];
+        await db.targets.add({ postId, platform: p, format: f.id, title: v.title, audience: p === "instagram" ? aud : undefined, caption: buildText(v), hashtags: parseTags(v.tagsRaw).join(" "), status: "draft", crops: items.map((m) => keyOf(p, f.id, m.id)) });
+        for (const m of items) if (m.kind === "image" && m.w > 0) await db.media.add({ postId, platform: p, kind: "image", blob: await cropImage(m.file, f, keyOf(p, f.id, m.id)) });
+      }
       for (const m of items) await db.media.add({ postId, kind: m.kind, blob: m.file, width: m.w, height: m.h });
-      setMsg("Rascunho salvo neste aparelho. Os arquivos originais não foram alterados.");
+      setMsg("Rascunho salvo neste aparelho, com o recorte de cada rede. Os arquivos originais não foram alterados.");
     } catch { setMsg("Não foi possível salvar: o armazenamento do navegador está indisponível."); }
   }
 
+  const pf = active ?? "instagram";
+  const curFmt = FORMATS[pf].find((f) => f.id === fmt[pf]) ?? FORMATS[pf][0];
+  const cur = items.find((i) => i.id === curId) ?? items[0];
+  const curPos = cur ? pos[`${pf}:${curFmt.id}:${cur.id}`] ?? DEFAULT_POS : DEFAULT_POS;
   const v = active ? view(active) : null;
   const text = v ? buildText(v) : "";
   const L = active ? LIMITS[active] : null;
@@ -128,10 +136,32 @@ export default function Criar() {
                 {custom[active] && <button onClick={() => setCustom(({ [active]: _drop, ...rest }) => rest)} className="text-xs font-bold text-volt">Refazer a partir do texto base</button>}
               </div>
               <div>
-                <p className="text-xs text-muted mb-1">Prévia aproximada (recorte central)</p>
-                <div className={`${FRAME[active]} max-h-96 mx-auto rounded-xl bg-ink overflow-hidden`}>
-                  {cover ? (cover.kind === "image" ? <img src={cover.url} alt="" className="size-full object-cover" /> : <video src={cover.url} muted controls className="size-full object-cover" />) : <div className="grid size-full place-items-center text-xs text-white/60">Sem mídia</div>}
+                <p className="text-xs text-muted mb-1">Ajuste da mídia: arraste para reposicionar</p>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {FORMATS[pf].map((f) => (
+                    <button key={f.id} onClick={() => setFmt((x) => ({ ...x, [pf]: f.id }))} className={`rounded-full border px-3 py-1 text-xs font-bold ${curFmt.id === f.id ? "bg-volt text-white border-volt" : "border-line text-muted"}`}>{f.label}</button>
+                  ))}
                 </div>
+                {active === "instagram" && (curFmt.id === "reels" || curFmt.id === "story") && (
+                  <div className="mb-3 space-y-2">
+                    <div className="flex gap-2">
+                      {([["all", "Todos"], ["close_friends", "Melhores amigos"]] as const).map(([id, label]) => (
+                        <button key={id} onClick={() => setAud(id)} aria-pressed={aud === id} className={`rounded-full border px-3 py-1 text-xs font-bold ${aud === id ? "bg-ink text-white border-ink" : "border-line text-muted"}`}>{label}</button>
+                      ))}
+                    </div>
+                    {aud === "close_friends" && <p className="text-xs rounded-md bg-coil/25 p-2">Não encontrei publicação só para Melhores Amigos na documentação oficial do Instagram. O TESLA guarda sua escolha, mas essa publicação pode precisar ser finalizada pelo app do Instagram. Confirmo isso antes da Etapa 4.</p>}
+                    {curFmt.id === "story" && <p className="text-xs text-muted">Stories expiram em 24 horas e normalmente não exibem legenda.</p>}
+                  </div>
+                )}
+                {items.length > 1 && (
+                  <div className="flex gap-2 mb-2 overflow-x-auto">
+                    {items.map((m, i) => (
+                      <button key={m.id} onClick={() => setCurId(m.id)} className={`shrink-0 rounded-md border px-2 py-1 text-xs font-bold ${m.id === (cur?.id) ? "border-volt text-volt" : "border-line text-muted"}`}>Mídia {i + 1}</button>
+                    ))}
+                  </div>
+                )}
+                {cur ? <CropView item={cur} fmt={curFmt} pos={curPos} onPos={(p) => setPos((x) => ({ ...x, [`${pf}:${curFmt.id}:${cur.id}`]: p }))} /> : <div className="grid h-40 place-items-center rounded-xl bg-ink text-xs text-white/60">Sem mídia</div>}
+                {cur?.kind === "video" && <p className="mt-2 text-xs text-muted">O recorte do vídeo fica salvo e será aplicado na publicação (Etapa 4). Imagens já geram a cópia recortada ao salvar.</p>}
                 <p className="mt-2 text-sm whitespace-pre-wrap break-words">{v.title && <strong className="block">{v.title}</strong>}{text.slice(0, 220)}{text.length > 220 ? "…" : ""}</p>
               </div>
             </div>
