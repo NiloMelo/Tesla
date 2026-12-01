@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PenSquare } from "lucide-react";
+import { AccountsStatus } from "@/components/accounts-status";
 import { Stats } from "@/components/stats";
 import { PLATFORMS } from "@/lib/platforms";
 
@@ -18,16 +19,7 @@ export default function Dashboard() {
 
       <section>
         <h2 className="font-bold mb-3">Contas conectadas</h2>
-        <ul className="divide-y divide-line rounded-xl bg-white border border-line">
-          {PLATFORMS.map((p) => (
-            <li key={p.id} className="flex items-center gap-3 p-4">
-              <span className="size-3 rounded-full" style={{ background: p.color }} aria-hidden />
-              <span className="font-semibold flex-1">{p.name}</span>
-              <span className="text-sm text-muted">Não conectada</span>
-              <Link href="/contas" className="text-sm font-bold text-volt">Conectar</Link>
-            </li>
-          ))}
-        </ul>
+        <AccountsStatus />
       </section>
 
       <section className="grid gap-3 md:grid-cols-2">
