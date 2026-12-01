@@ -1,13 +1,8 @@
 import Link from "next/link";
 import { PenSquare } from "lucide-react";
+import { Stats } from "@/components/stats";
 import { PLATFORMS } from "@/lib/platforms";
 
-// Etapa 1: valores zerados e honestos. Na Etapa 3/4 virão do PostgreSQL (tabelas Account e Post).
-const stats = [
-  { label: "Publicadas", value: 0 },
-  { label: "Agendadas", value: 0 },
-  { label: "Rascunhos", value: 0 },
-];
 
 export default function Dashboard() {
   return (
@@ -19,14 +14,7 @@ export default function Dashboard() {
         </Link>
       </div>
 
-      <section className="grid grid-cols-3 gap-3">
-        {stats.map((s) => (
-          <div key={s.label} className="rounded-xl bg-white border border-line p-4">
-            <p className="text-3xl font-extrabold tabular-nums">{s.value}</p>
-            <p className="text-sm text-muted">{s.label}</p>
-          </div>
-        ))}
-      </section>
+      <Stats />
 
       <section>
         <h2 className="font-bold mb-3">Contas conectadas</h2>
