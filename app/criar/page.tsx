@@ -1,9 +1,11 @@
 "use client";
-import { useState } from "react";
-import { ImagePlus, Save, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { FilePlus, ImagePlus, Save, Trash2, X } from "lucide-react";
 import { PLATFORMS, type PlatformId } from "@/lib/platforms";
 import { LIMITS, adapt, buildText, parseTags, type Variant } from "@/lib/adapt";
-import { db } from "@/lib/db";
+import { db, deleteDraft, type EditorState } from "@/lib/db";
 import { CropView, FORMATS, DEFAULT_POS, cropImage, type Pos } from "@/components/crop-editor";
 
 type Item = { id: string; file: File; url: string; kind: "image" | "video"; w: number; h: number };
@@ -36,6 +38,28 @@ export default function Criar() {
   const [fmt, setFmt] = useState<Record<PlatformId, string>>({ instagram: "feed", tiktok: "vertical", youtube: "wide" });
   const [pos, setPos] = useState<Record<string, Pos>>({});
   const [curId, setCurId] = useState("");
+  const [postId, setPostId] = useState<number | null>(null);
+  const router = useRouter();
+
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("id"));
+    if (!id) return;
+    (async () => {
+      try {
+        const post = await db.posts.get(id);
+        if (!post) { setMsg("Rascunho não encontrado."); return; }
+        const rows = (await db.media.where("postId").equals(id).toArray()).filter((m) => !m.platform);
+        setItems(rows.map((m) => ({ id: m.itemId ?? String(m.id), file: new File([m.blob], m.name ?? "midia", { type: m.blob.type }), url: URL.createObjectURL(m.blob), kind: m.kind, w: m.width ?? 0, h: m.height ?? 0 })));
+        const e = post.editor;
+        if (e) { setBase(e.base); setSel(e.sel); setCustom(e.custom); setFmt(e.fmt); setPos(e.pos); setAud(e.aud); setTab(e.tab); }
+        else {
+          const t = await db.targets.where("postId").equals(id).toArray();
+          if (t.length) { setBase({ caption: t[0].caption, tagsRaw: "" }); setSel(t.map((x) => x.platform)); setTab(t[0].platform); }
+        }
+        setPostId(id);
+      } catch { setMsg("Não foi possível abrir o rascunho."); }
+    })();
+  }, []);
   const [aud, setAud] = useState<"all" | "close_friends">("all");
 
   const view = (p: PlatformId): Variant => custom[p] ?? adapt(p, base);
@@ -54,16 +78,46 @@ export default function Criar() {
 
   async function saveDraft() {
     try {
-      const postId = (await db.posts.add({ status: "draft", createdAt: Date.now() })) as number;
       const keyOf = (p: PlatformId, fid: string, id: string) => pos[`${p}:${fid}:${id}`] ?? DEFAULT_POS;
-      for (const p of sel) {
-        const v = view(p); const f = FORMATS[p].find((x) => x.id === fmt[p]) ?? FORMATS[p][0];
-        await db.targets.add({ postId, platform: p, format: f.id, title: v.title, audience: p === "instagram" ? aud : undefined, caption: buildText(v), hashtags: parseTags(v.tagsRaw).join(" "), status: "draft", crops: items.map((m) => keyOf(p, f.id, m.id)) });
-        for (const m of items) if (m.kind === "image" && m.w > 0) await db.media.add({ postId, platform: p, kind: "image", blob: await cropImage(m.file, f, keyOf(p, f.id, m.id)) });
-      }
-      for (const m of items) await db.media.add({ postId, kind: m.kind, blob: m.file, width: m.w, height: m.h });
+      const fOf = (p: PlatformId) => FORMATS[p].find((x) => x.id === fmt[p]) ?? FORMATS[p][0];
+      // Recortes são gerados antes da transação (o canvas é assíncrono).
+      const derived: { p: PlatformId; blob: Blob }[] = [];
+      for (const p of sel) for (const m of items) if (m.kind === "image" && m.w > 0) derived.push({ p, blob: await cropImage(m.file, fOf(p), keyOf(p, fOf(p).id, m.id)) });
+      const editor: EditorState = { base, sel, custom, fmt, pos, aud, tab: active };
+      const now = Date.now();
+      const pid = await db.transaction("rw", db.posts, db.targets, db.media, async () => {
+        let id: number;
+        if (postId) {
+          id = postId;
+          await db.targets.where("postId").equals(id).delete();
+          await db.media.where("postId").equals(id).delete();
+          await db.posts.update(id, { editor, updatedAt: now });
+        } else id = (await db.posts.add({ status: "draft", createdAt: now, updatedAt: now, editor })) as number;
+        for (const p of sel) {
+          const v = view(p); const f = fOf(p);
+          await db.targets.add({ postId: id, platform: p, format: f.id, title: v.title, audience: p === "instagram" ? aud : undefined, caption: buildText(v), hashtags: parseTags(v.tagsRaw).join(" "), status: "draft", crops: items.map((m) => keyOf(p, f.id, m.id)) });
+        }
+        for (const d of derived) await db.media.add({ postId: id, platform: d.p, kind: "image", blob: d.blob });
+        for (const m of items) await db.media.add({ postId: id, itemId: m.id, name: m.file.name, kind: m.kind, blob: m.file, width: m.w, height: m.h });
+        return id;
+      });
+      setPostId(pid);
+      window.history.replaceState(null, "", `${window.location.pathname}?id=${pid}`);
       setMsg("Rascunho salvo neste aparelho, com o recorte de cada rede. Os arquivos originais não foram alterados.");
     } catch { setMsg("Não foi possível salvar: o armazenamento do navegador está indisponível."); }
+  }
+
+  async function removeDraft() {
+    if (!postId || !window.confirm("Excluir este rascunho? Isso não pode ser desfeito.")) return;
+    await deleteDraft(postId);
+    router.push("/rascunhos");
+  }
+
+  function novo() {
+    items.forEach((i) => URL.revokeObjectURL(i.url));
+    setItems([]); setBase({ caption: "", tagsRaw: "" }); setSel(["instagram"]); setCustom({}); setPos({});
+    setFmt({ instagram: "feed", tiktok: "vertical", youtube: "wide" }); setAud("all"); setTab("instagram"); setCurId(""); setPostId(null); setMsg("");
+    window.history.replaceState(null, "", window.location.pathname);
   }
 
   const pf = active ?? "instagram";
@@ -77,7 +131,10 @@ export default function Criar() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-extrabold">Nova publicação</h1>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-extrabold">{postId ? "Editar rascunho" : "Nova publicação"}</h1>
+        <Link href="/rascunhos" className="text-sm font-bold text-volt">Ver rascunhos</Link>
+      </div>
 
       <section className="rounded-xl bg-white border border-line p-4 space-y-3">
         <h2 className="font-bold">1. Mídia</h2>
@@ -173,6 +230,8 @@ export default function Criar() {
         <button onClick={saveDraft} disabled={!sel.length || (!items.length && !base.caption)} className="inline-flex items-center gap-2 rounded-lg bg-volt px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40"><Save size={16} /> Salvar rascunho</button>
         <button disabled title="Disponível na Etapa 4" className="rounded-lg border border-line px-4 py-2.5 text-sm font-bold text-muted opacity-60">Agendar (Etapa 4)</button>
         <button disabled title="Disponível na Etapa 4" className="rounded-lg border border-line px-4 py-2.5 text-sm font-bold text-muted opacity-60">Publicar agora (Etapa 4)</button>
+        {postId && <button onClick={novo} className="inline-flex items-center gap-2 rounded-lg border border-line px-4 py-2.5 text-sm font-bold"><FilePlus size={16} /> Novo</button>}
+        {postId && <button onClick={removeDraft} className="inline-flex items-center gap-2 rounded-lg border border-red-300 px-4 py-2.5 text-sm font-bold text-red-700"><Trash2 size={16} /> Excluir rascunho</button>}
       </div>
       {msg && <p role="status" className="text-sm font-semibold">{msg}</p>}
     </div>

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { db } from "@/lib/db";
 
@@ -14,15 +15,15 @@ export function Stats() {
       } catch { /* armazenamento indisponível: mantém zeros */ }
     })();
   }, []);
-  const items = [["Publicadas", n.published], ["Agendadas", n.scheduled], ["Rascunhos", n.draft]] as const;
+  const box = "rounded-xl bg-white border border-line p-4";
   return (
     <section className="grid grid-cols-3 gap-3">
-      {items.map(([label, value]) => (
-        <div key={label} className="rounded-xl bg-white border border-line p-4">
-          <p className="text-3xl font-extrabold tabular-nums">{value}</p>
-          <p className="text-sm text-muted">{label}</p>
-        </div>
-      ))}
+      <div className={box}><p className="text-3xl font-extrabold tabular-nums">{n.published}</p><p className="text-sm text-muted">Publicadas</p></div>
+      <div className={box}><p className="text-3xl font-extrabold tabular-nums">{n.scheduled}</p><p className="text-sm text-muted">Agendadas</p></div>
+      <Link href="/rascunhos" className={`${box} block hover:border-volt`}>
+        <p className="text-3xl font-extrabold tabular-nums">{n.draft}</p>
+        <p className="text-sm text-volt font-semibold">Rascunhos ›</p>
+      </Link>
     </section>
   );
 }
