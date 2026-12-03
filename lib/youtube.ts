@@ -1,11 +1,12 @@
 // YouTube Data API v3 direto do navegador, via Google Identity Services (token de acesso curto, sem chave secreta).
 // O token fica só na memória; ao expirar (cerca de 1 hora) o app pede autorização de novo.
+import { GOOGLE_CLIENT_ID } from "./config";
 const SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
 type TokenResp = { access_token?: string; expires_in?: number; error?: string };
 declare global { interface Window { google?: any } } // eslint-disable-line @typescript-eslint/no-explicit-any
 let token: { value: string; exp: number } | null = null;
 
-export const getClientId = () => { try { return localStorage.getItem("tesla.youtube.clientId") ?? ""; } catch { return ""; } };
+export const getClientId = () => { if (GOOGLE_CLIENT_ID) return GOOGLE_CLIENT_ID; try { return localStorage.getItem("tesla.youtube.clientId") ?? ""; } catch { return ""; } };
 export const setClientId = (v: string) => { try { localStorage.setItem("tesla.youtube.clientId", v.trim()); } catch { /* ignora */ } };
 export const hasToken = () => !!token && token.exp > Date.now();
 

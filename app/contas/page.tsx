@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { db, type Account } from "@/lib/db";
 import { PLATFORMS } from "@/lib/platforms";
+import { GOOGLE_CLIENT_ID } from "@/lib/config";
 import { authorize, getChannel, getClientId, hasToken, preload, revoke, setClientId, uploadVideo } from "@/lib/youtube";
 
 export default function Contas() {
@@ -52,9 +53,9 @@ export default function Contas() {
           <h2 className="font-bold flex-1">YouTube</h2>
           <span className="text-sm text-muted">{acc ? `${acc.displayName}${hasToken() ? "" : " (reautorizar ao enviar)"}` : "Não conectada"}</span>
         </div>
-        {!acc && <input value={clientId} onChange={(e) => setCid(e.target.value)} placeholder="ID do cliente OAuth do Google (termina em .apps.googleusercontent.com)" className={input} />}
+        {!acc && !GOOGLE_CLIENT_ID && <input value={clientId} onChange={(e) => setCid(e.target.value)} placeholder="ID do cliente OAuth do Google (termina em .apps.googleusercontent.com)" className={input} />}
         <div className="flex gap-3">
-          {!acc ? <button onClick={connect} disabled={busy || !clientId.trim()} className="rounded-lg bg-volt px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">Conectar YouTube</button>
+          {!acc ? <button onClick={connect} disabled={busy || (!GOOGLE_CLIENT_ID && !clientId.trim())} className="rounded-lg bg-volt px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">Entrar com o YouTube</button>
                 : <button onClick={disconnect} disabled={busy} className="rounded-lg border border-red-300 px-4 py-2.5 text-sm font-bold text-red-700">Desconectar</button>}
         </div>
         <p className="text-xs text-muted">Permissões: enviar vídeos e ler o nome do canal. O acesso dura cerca de 1 hora e depois é pedido de novo. Senhas nunca passam pelo TESLA.</p>
