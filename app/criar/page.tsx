@@ -6,6 +6,7 @@ import { FilePlus, ImagePlus, Save, Trash2, X } from "lucide-react";
 import { PLATFORMS, type PlatformId } from "@/lib/platforms";
 import { LIMITS, adapt, buildText, parseTags, type Variant } from "@/lib/adapt";
 import { db, deleteDraft, type EditorState } from "@/lib/db";
+import { getClientId, preload, uploadVideo } from "@/lib/youtube";
 import { CropView, FORMATS, DEFAULT_POS, cropImage, type Pos } from "@/components/crop-editor";
 
 type Item = { id: string; file: File; url: string; kind: "image" | "video"; w: number; h: number };
@@ -40,6 +41,11 @@ export default function Criar() {
   const [curId, setCurId] = useState("");
   const [postId, setPostId] = useState<number | null>(null);
   const router = useRouter();
+  const [ytPriv, setYtPriv] = useState<"private" | "unlisted" | "public">("private");
+  const [busy, setBusy] = useState(false);
+  const [prog, setProg] = useState<number | null>(null);
+  const [ytLink, setYtLink] = useState("");
+  useEffect(() => { if (getClientId()) preload().catch(() => {}); }, []);
 
   useEffect(() => {
     const id = Number(new URLSearchParams(window.location.search).get("id"));
@@ -105,6 +111,40 @@ export default function Criar() {
       window.history.replaceState(null, "", `${window.location.pathname}?id=${pid}`);
       setMsg("Rascunho salvo neste aparelho, com o recorte de cada rede. Os arquivos originais não foram alterados.");
     } catch { setMsg("Não foi possível salvar: o armazenamento do navegador está indisponível."); }
+  }
+
+  async function markPublished(videoId: string, v: Variant) {
+    const now = Date.now();
+    await db.transaction("rw", db.posts, db.targets, db.media, async () => {
+      let id: number;
+      if (postId) {
+        id = postId;
+        await db.targets.where("postId").equals(id).delete();
+        await db.media.where("postId").equals(id).delete();
+        await db.posts.update(id, { status: "published", updatedAt: now });
+      } else id = (await db.posts.add({ status: "published", createdAt: now, updatedAt: now })) as number;
+      await db.targets.add({ postId: id, platform: "youtube", format: fmt.youtube, title: v.title, caption: buildText(v), hashtags: parseTags(v.tagsRaw).join(" "), status: "published", externalUrl: `https://www.youtube.com/watch?v=${videoId}`, publishedAt: now });
+    });
+  }
+
+  async function publishYoutube() {
+    const video = items.find((i) => i.kind === "video");
+    const v = view("youtube");
+    if (!video) { setMsg("Adicione um vídeo para publicar no YouTube."); return; }
+    if (!v.title.trim()) { setMsg("Escreva um título na aba do YouTube."); return; }
+    const acc = await db.accounts.where("platform").equals("youtube").first();
+    if (!acc) { setMsg("Conecte o YouTube na página Contas antes de publicar."); return; }
+    const label = { private: "privado", unlisted: "não listado", public: "público" }[ytPriv];
+    if (!window.confirm(`Publicar "${v.title}" no canal ${acc.displayName} como ${label}?`)) return;
+    setBusy(true); setMsg(""); setYtLink(""); setProg(0);
+    try {
+      const id = await uploadVideo(video.file, { title: v.title, description: buildText(v), privacy: ytPriv }, setProg);
+      await markPublished(id, v);
+      setPostId(null); window.history.replaceState(null, "", window.location.pathname);
+      setYtLink(`https://www.youtube.com/watch?v=${id}`);
+      setMsg(`Publicado no YouTube (${label}).`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Falha ao publicar."); }
+    finally { setBusy(false); setProg(null); }
   }
 
   async function removeDraft() {
@@ -189,6 +229,13 @@ export default function Criar() {
                 <input value={v.tagsRaw} onChange={(e) => edit(active, { tagsRaw: e.target.value })} className="w-full rounded-lg border border-line p-3 text-sm" />
                 <p className={`text-xs ${text.length > L.chars ? "text-red-600 font-bold" : "text-muted"}`}>{text.length}/{L.chars} caracteres</p>
                 <p className={`text-xs ${parseTags(v.tagsRaw).length > L.tags ? "text-red-600 font-bold" : "text-muted"}`}>{parseTags(v.tagsRaw).length}/{L.tags} hashtags</p>
+                {active === "youtube" && (
+                  <label className="flex items-center gap-2 text-xs font-bold text-muted">Visibilidade
+                    <select value={ytPriv} onChange={(e) => setYtPriv(e.target.value as typeof ytPriv)} className="rounded-md border border-line bg-white p-2 text-sm text-ink">
+                      <option value="private">Privado</option><option value="unlisted">Não listado</option><option value="public">Público</option>
+                    </select>
+                  </label>
+                )}
                 {warnings(active, items).map((w) => <p key={w} className="text-xs rounded-md bg-coil/25 p-2">{w}</p>)}
                 {custom[active] && <button onClick={() => setCustom(({ [active]: _drop, ...rest }) => rest)} className="text-xs font-bold text-volt">Refazer a partir do texto base</button>}
               </div>
@@ -229,11 +276,14 @@ export default function Criar() {
       <div className="flex flex-wrap items-center gap-3">
         <button onClick={saveDraft} disabled={!sel.length || (!items.length && !base.caption)} className="inline-flex items-center gap-2 rounded-lg bg-volt px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40"><Save size={16} /> Salvar rascunho</button>
         <button disabled title="Disponível na Etapa 4" className="rounded-lg border border-line px-4 py-2.5 text-sm font-bold text-muted opacity-60">Agendar (Etapa 4)</button>
-        <button disabled title="Disponível na Etapa 4" className="rounded-lg border border-line px-4 py-2.5 text-sm font-bold text-muted opacity-60">Publicar agora (Etapa 4)</button>
+        <button onClick={publishYoutube} disabled={busy || !sel.includes("youtube")} title={sel.includes("youtube") ? "" : "Selecione o YouTube"} className="rounded-lg bg-ink px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">{busy ? "Enviando…" : "Publicar no YouTube"}</button>
         {postId && <button onClick={novo} className="inline-flex items-center gap-2 rounded-lg border border-line px-4 py-2.5 text-sm font-bold"><FilePlus size={16} /> Novo</button>}
         {postId && <button onClick={removeDraft} className="inline-flex items-center gap-2 rounded-lg border border-red-300 px-4 py-2.5 text-sm font-bold text-red-700"><Trash2 size={16} /> Excluir rascunho</button>}
       </div>
       {msg && <p role="status" className="text-sm font-semibold">{msg}</p>}
+      {prog !== null && <div role="progressbar" aria-valuenow={Math.round(prog * 100)} className="h-2 rounded bg-mist"><div className="h-2 rounded bg-volt" style={{ width: `${prog * 100}%` }} /></div>}
+      {ytLink && <p className="text-sm font-semibold"><a className="text-volt underline" href={ytLink} target="_blank" rel="noreferrer">Abrir no YouTube</a></p>}
+      {sel.some((p) => p !== "youtube") && <p className="text-xs text-muted">Instagram e TikTok ainda não publicam: só o YouTube é enviado. O recorte de vídeo ainda não é aplicado; o arquivo original é enviado.</p>}
     </div>
   );
 }
